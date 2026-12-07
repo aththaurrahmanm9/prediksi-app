@@ -8,7 +8,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, auc, confusion_matrix, roc_curve
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 
 import cambrian_core as cc
 from demo_data import make_demo_data
@@ -48,6 +52,41 @@ def cluster(X: np.ndarray, k: int, linkage_method: str, seed: int):
 @st.cache_data(show_spinner="Menghitung skor untuk berbagai k…")
 def sweep(X: np.ndarray, k_min: int, k_max: int, linkage_method: str, seed: int):
     return cc.sweep_k(X, k_min, k_max, linkage_method, seed)
+
+
+@st.cache_data(show_spinner="Memvalidasi cluster dengan Random Forest…")
+def validate_clusters(X: np.ndarray, lab: np.ndarray, seed: int):
+    """Latih Random Forest untuk memprediksi label cluster (cross-validation).
+
+    Mengembalikan confusion matrix, kurva ROC one-vs-rest, dan akurasi CV.
+    Hasil None bila ada cluster yang terlalu kecil untuk cross-validation.
+    """
+    lab = np.asarray(lab).astype(int)
+    classes = np.unique(lab)
+    min_size = int(np.bincount(lab)[classes].min())
+    n_splits = min(5, min_size)
+    if n_splits < 2:
+        return None
+
+    clf = RandomForestClassifier(n_estimators=150, random_state=seed, n_jobs=-1)
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    proba = cross_val_predict(clf, X, lab, cv=cv, method="predict_proba")
+    pred = classes[proba.argmax(axis=1)]
+
+    cm = confusion_matrix(lab, pred, labels=classes)
+    roc = {}
+    for i, c in enumerate(classes):
+        y_bin = (lab == c).astype(int)
+        fpr, tpr, _ = roc_curve(y_bin, proba[:, i])
+        roc[int(c)] = (fpr, tpr, float(auc(fpr, tpr)))
+    return {
+        "classes": classes,
+        "cm": cm,
+        "roc": roc,
+        "accuracy": float(accuracy_score(lab, pred)),
+        "macro_auc": float(np.mean([v[2] for v in roc.values()])),
+        "n_splits": n_splits,
+    }
 
 
 def cname(i: int) -> str:
@@ -361,6 +400,59 @@ with tab_eval:
             col.plotly_chart(fig, width="stretch")
         st.caption("Garis merah = k yang sedang dipakai. Cari k dengan Silhouette tinggi dan "
                    "Davies-Bouldin rendah, lalu cek apakah cluster masuk akal secara biologis.")
+
+    # ----------------------------------------------------------------------- #
+    # Validasi separabilitas: Confusion Matrix & ROC-AUC
+    # ----------------------------------------------------------------------- #
+    st.divider()
+    st.subheader("Validasi separabilitas cluster: Confusion Matrix & ROC-AUC")
+    st.caption(
+        "Label cluster dipakai sebagai target, lalu Random Forest dilatih untuk memprediksinya "
+        "dengan cross-validation. Hasilnya menunjukkan **seberapa jelas cluster dapat dibedakan "
+        "satu sama lain**, bukan akurasi terhadap label fosil yang sebenarnya (clustering tidak "
+        "punya label asli). Karena label berasal dari data yang sama, nilainya cenderung "
+        "optimistis; gunakan sebagai pelengkap Silhouette dan Davies-Bouldin."
+    )
+    algo_val = st.radio("Label cluster dari", ["K-Means", "Hierarchical"],
+                        horizontal=True, key="val_algo")
+    lab_val = km_lab if algo_val == "K-Means" else hc_lab
+    val = validate_clusters(X, np.asarray(lab_val), int(seed))
+
+    if val is None:
+        st.info("Ada cluster dengan kurang dari 2 koleksi, sehingga cross-validation tidak "
+                "dapat dijalankan. Kecilkan k atau longgarkan filter data.")
+    else:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Akurasi cross-validation", f"{val['accuracy']:.3f}")
+        m2.metric("Rata-rata AUC (one-vs-rest)", f"{val['macro_auc']:.3f}",
+                  help="1 = cluster terpisah sempurna; 0,5 = setara tebakan acak.")
+        m3.metric("Jumlah lipatan (fold)", f"{val['n_splits']}")
+
+        v1, v2 = st.columns(2)
+        names = [cname(int(c)) for c in val["classes"]]
+        cm_df = pd.DataFrame(val["cm"], index=names, columns=names)
+        fig = px.imshow(cm_df, text_auto=True, color_continuous_scale="Blues",
+                        labels=dict(x="Prediksi", y="Cluster sebenarnya", color="Jumlah"),
+                        title=f"Confusion matrix ({algo_val})")
+        v1.plotly_chart(fig, width="stretch")
+
+        fig = go.Figure()
+        for c in val["classes"]:
+            fpr, tpr, a = val["roc"][int(c)]
+            fig.add_trace(go.Scatter(
+                x=fpr, y=tpr, mode="lines",
+                name=f"{cname(int(c))} (AUC = {a:.2f})",
+                line=dict(color=PALETTE[int(c) % len(PALETTE)]),
+            ))
+        fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="Acak",
+                                 line=dict(color="gray", dash="dash")))
+        fig.update_layout(title=f"Kurva ROC one-vs-rest ({algo_val})",
+                          xaxis_title="False positive rate",
+                          yaxis_title="True positive rate",
+                          legend_title_text="")
+        v2.plotly_chart(fig, width="stretch")
+        st.caption("Confusion matrix: baris = cluster hasil algoritma, kolom = prediksi "
+                   "Random Forest. Angka besar di diagonal berarti cluster mudah dibedakan.")
 
 # --------------------------------------------------------------------------- #
 # Tab Unduh
