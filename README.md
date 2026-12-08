@@ -1,69 +1,56 @@
-# Cambrian Explorer
+# 🐚 Cambrian Explorer
 
-Aplikasi Streamlit untuk membandingkan kemiripan komposisi organisme laut pada koleksi fosil
-Kambrium (data PBDB) dengan **K-Means** dan **Hierarchical Clustering**.
+Aplikasi web untuk mengelompokkan koleksi fosil Kambrium berdasarkan kemiripan komposisi organisme lautnya, memakai **K-Means** dan **Hierarchical Clustering**. Tidak perlu analisis manual.
 
-## Struktur
+🔗 **Buka aplikasi:** https://prediksi-app-hgvwrodjger7dcfxyl4fbf.streamlit.app/
 
-```
-cambrian_explorer/
-├── app.py                 # antarmuka Streamlit
-├── cambrian_core.py       # logika: baca data, matriks, clustering, evaluasi (tanpa Streamlit)
-├── demo_data.py           # pembangkit data contoh SINTETIS
-├── requirements.txt
-└── data/contoh_data_pbdb_sintetis.csv
-```
+Tidak perlu instal apa pun. Jika aplikasi sedang "tidur", klik tombol **Yes, get this app back up** dan tunggu sekitar satu menit.
 
-## Menjalankan di komputer (aplikasi unduhan)
+## Cara memakai
 
-```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
-```
+### 1. Pilih data (panel kiri, bagian 1)
+- **Mencoba cepat:** centang **Pakai data contoh (sintetis)**. Ini data buatan untuk demo, bukan data fosil asli.
+- **Data asli:** klik **Upload**, lalu pilih file CSV hasil unduhan dari [PBDB (Paleobiology Database)](https://paleobiodb.org). Kolom yang dibutuhkan: `collection_no` dan minimal satu kolom taksonomi (`phylum`, `class`, `order`, `family`, atau `genus`). Kolom `max_ma`, `min_ma`, `lat`, dan `lng` bersifat opsional.
 
-Browser akan terbuka di `http://localhost:8501`.
+### 2. Atur pra-pemrosesan (panel kiri, bagian 2)
+Jika bingung, pakai pengaturan bawaan.
+- **Hanya umur Kambrium:** menyaring data agar hanya fosil berumur 541 sampai 485,4 juta tahun lalu.
+- **Min. takson per koleksi:** koleksi yang isinya terlalu sedikit jenis dibuang.
+- **Min. koleksi per takson:** takson yang terlalu jarang ditemukan dibuang.
+- **Maks. jumlah takson (fitur):** membatasi jumlah takson yang dipakai untuk perhitungan.
+- **Maks. koleksi dianalisis:** sampling acak agar perhitungan tetap cepat.
+- **Transformasi komposisi:** cara mengolah jumlah okupansi sebelum clustering.
 
-## Menjalankan sebagai aplikasi web
+### 3. Atur clustering (panel kiri, bagian 3)
+- **Jumlah cluster (k):** banyaknya kelompok yang ingin dibentuk.
+- **Linkage Hierarchical:** metode penggabungan pada Hierarchical Clustering (ward, average, complete).
+- **Random seed:** angka acuan agar hasil K-Means bisa diulang.
 
-1. Unggah folder ini ke repositori GitHub.
-2. Di [share.streamlit.io](https://share.streamlit.io) pilih repositori, *main file* = `app.py`.
-3. Streamlit Community Cloud memasang `requirements.txt` otomatis dan memberi tautan publik.
-
-## Format data
-
-CSV **Occurrences** dari [paleobiodb.org](https://paleobiodb.org) (filter waktu: Cambrian; aktifkan
-keluaran Taxonomy dan Coordinates). Baris metadata di atas header dikenali otomatis.
-
-| Kolom | Status |
+### 4. Lihat hasil lewat tab di bagian atas halaman
+| Tab | Isi |
 |---|---|
-| `collection_no` | wajib |
-| salah satu dari `phylum`, `class`, `order`, `family`, `genus` | wajib |
-| `max_ma`, `min_ma` | opsional (saring umur Kambrium) |
-| `lat`, `lng` | opsional (peta) |
+| **Data** | Ringkasan data (jumlah baris, koleksi, takson, rentang umur) dan grafik takson yang paling sering muncul |
+| **Kelompok fosil** | Peta kemiripan koleksi (PCA) untuk K-Means dan Hierarchical, jumlah koleksi per cluster, dan sebaran geografis |
+| **Komposisi cluster** | Takson apa saja yang dominan di tiap kelompok |
+| **Dendrogram** | Diagram pohon kemiripan antar koleksi |
+| **Evaluasi** | Ukuran kualitas pengelompokan (lihat penjelasan di bawah) |
+| **Unduh** | Simpan hasil cluster dan evaluasi dalam format CSV |
 
-## Alur analisis
+## Penjelasan tab Evaluasi
 
-1. **Matriks koleksi × takson**: jumlah okupansi tiap takson per koleksi. Takson jarang dan koleksi
-   miskin takson dibuang (ambang diatur di panel kiri).
-2. **Transformasi**: Hellinger (akar proporsi, disarankan untuk data komposisi), proporsi relatif,
-   atau presence/absence.
-3. **Clustering** pada matriks hasil transformasi: K-Means (`n_init=10`) dan Agglomerative
-   (linkage ward/average/complete, jarak Euclidean).
-4. **Visualisasi**: peta PCA 2D, peta geografis, komposisi rata-rata per cluster, dendrogram
-   (garis merah = potongan pada k).
-5. **Evaluasi**: Silhouette Score (↑ lebih baik), Davies-Bouldin Index (↓ lebih baik),
-   grafik skor untuk k = 2–10, dan Adjusted Rand Index antar algoritma.
+- **Silhouette Score:** makin tinggi makin baik (maksimum 1).
+- **Davies-Bouldin Index:** makin rendah makin baik (minimum 0).
+- **Adjusted Rand Index:** tingkat kesepakatan K-Means dan Hierarchical (1 = identik).
+- **Pemilihan k:** grafik skor untuk beberapa nilai k sebagai bantuan memilih jumlah cluster.
+- **Confusion Matrix dan kurva ROC-AUC:** label cluster dipakai sebagai target untuk dilatih ulang dengan Random Forest (cross-validation). Hasilnya menunjukkan **seberapa jelas cluster dapat dibedakan satu sama lain**, bukan akurasi terhadap label fosil yang sebenarnya, karena clustering tidak punya label asli. Nilainya cenderung optimistis, jadi gunakan sebagai pelengkap Silhouette dan Davies-Bouldin.
 
-## Catatan penting
+## Catatan
 
-- Nomor cluster Hierarchical **diselaraskan** dengan K-Means (algoritma Hungarian) hanya agar warna
-  sebanding; pengelompokannya tidak berubah.
-- PCA 2D hanya alat bantu visual. Clustering dilakukan pada matriks penuh, jadi dua titik yang
-  tampak berdekatan di plot belum tentu satu cluster.
-- Batas umur Kambrium (541–485,4 Ma) ada di `cambrian_core.py` (`CAMBRIAN_OLDEST_MA`,
-  `CAMBRIAN_YOUNGEST_MA`) dan bisa disesuaikan.
-- Koordinat pada peta adalah lokasi saat ini, bukan paleokoordinat.
-- Data contoh bersifat **sintetis** (cluster-nya sengaja mudah dipisahkan) dan hanya untuk uji
-  aplikasi. Data PBDB asli akan jauh lebih berantakan, dan skor evaluasi akan lebih rendah.
+- Tampilan terbaik di laptop atau komputer.
+- Jika muncul error setelah mengunggah CSV, periksa bahwa file berasal dari PBDB dan kolom utamanya (koleksi dan taksonomi) masih ada.
+- Koordinat pada peta adalah lokasi saat ini, bukan paleokoordinat Kambrium.
+- Data contoh bersifat sintetis dan hanya untuk demonstrasi, bukan untuk kesimpulan ilmiah.
+
+## Teknologi
+
+Python, Streamlit, pandas, NumPy, scikit-learn, SciPy, Plotly, dan Matplotlib.
